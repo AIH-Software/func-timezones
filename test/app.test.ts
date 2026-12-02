@@ -106,6 +106,23 @@ test("a conversion for a reply stays in its existing thread", async () => {
   assert.match(JSON.stringify(slack.replies[0]?.blocks), /p1795204800000001\|Original message/);
 });
 
+test("switching delivery modes preserves private retries and stops pending shared replies on opt-out", async () => {
+  const privateWorker = setup();
+  await privateWorker.app.parse(fixture);
+  const sharedWorker = setup({ store: privateWorker.store, config: { ...config, autoDeliveryMode: "thread" } });
+  await sharedWorker.app.parse(fixture);
+  assert.equal(sharedWorker.calls(), 0);
+  assert.deepEqual(sharedWorker.queue.deliveries.map(task => task.recipient), ["U2", "U3", "UBOT"]);
+
+  const newMessage = { ...fixture, id: "new-source" };
+  await sharedWorker.app.parse(newMessage);
+  const shared = sharedWorker.queue.deliveries.at(-1)!;
+  assert.equal(shared.target, "thread");
+  await privateWorker.app.deliver(shared);
+  assert.equal(privateWorker.slack.replies.length, 0);
+  assert.equal(privateWorker.store.claims.has(shared.id), false);
+});
+
 test("edits and expired sources prevent extraction and fanout", async () => {
   const { app, store, calls, queue } = setup();
   store.invalid = true;

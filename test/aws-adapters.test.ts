@@ -166,6 +166,9 @@ test("the parsed cache retains only the permitted fields and expires at the conf
   await store.saveParsed("task", value);
   assert.deepEqual(item, { ...parsed, id: "parsed:task", expiresAt: 130 });
   assert.deepEqual(await store.getParsed("task"), parsed);
+  const shared = { ...parsed, recipients: [], target: "thread" as const };
+  await store.saveParsed("task", shared);
+  assert.deepEqual(await store.getParsed("task"), shared);
   now = 130_000;
   assert.equal(await store.getParsed("task"), undefined);
 });
@@ -173,6 +176,7 @@ test("the parsed cache retains only the permitted fields and expires at the conf
 test("malformed parsed entries cannot reach rendering or delivery", async () => {
   for (const invalid of [
     { ...parsed, recipients: ["<@channel>"] },
+    { ...parsed, target: "thread" },
     { ...parsed, permalink: "javascript:alert(1)" },
     { ...parsed, mentions: [{ ...parsed.mentions[0], startUnix: "0" }] },
     { ...parsed, mentions: [{ ...parsed.mentions[0], startUnix: 1 }] },

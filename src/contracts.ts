@@ -18,7 +18,7 @@ export interface ParseTask {
 }
 
 export interface ParsedJob {
-  mentions: ResolvedMention[]; recipients: string[]; permalink?: string;
+  mentions: ResolvedMention[]; recipients: string[]; permalink?: string; target?: "thread";
 }
 
 export interface JobStore {

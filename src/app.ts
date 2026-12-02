@@ -72,9 +72,9 @@ export class TimezoneApp {
 
   async parse(task: ParseTask): Promise<void> {
     if (!(await this.current(task))) return;
-    const thread = task.source.requestedBy === undefined && this.config.autoDeliveryMode === "thread";
     let cached = await this.store.getParsed(task.id);
     if (!cached) {
+      const thread = task.source.requestedBy === undefined && this.config.autoDeliveryMode === "thread";
       const sender = await this.slack.user(task.source.user);
       if (sender.is_bot || sender.is_app_user || sender.deleted) return;
       let mentions: ReturnType<typeof validateExtraction>["mentions"] = [];
@@ -90,13 +90,15 @@ export class TimezoneApp {
       const recipients = task.source.requestedBy ? [task.source.requestedBy] : !thread && mentions.length
         ? (await this.slack.members(task.source.channel)).filter(id => this.config.includeSender || id !== task.source.user) : [];
       const permalink = mentions.length ? await this.slack.permalink(task.source.channel, task.source.ts) : undefined;
-      cached = { mentions, recipients, ...(permalink ? { permalink } : {}) };
+      // Keep the chosen audience across retries, even if a deployment switches modes.
+      cached = { mentions, recipients, ...(permalink ? { permalink } : {}), ...(thread ? { target: "thread" } : {}) };
       await this.store.saveParsed(task.id, cached);
     }
     const delivery = { kind: "delivery" as const, source: { ...task.source, text: "" },
       mentions: cached.mentions, receivedAt: task.receivedAt, ...(cached.permalink ? { permalink: cached.permalink } : {}) };
-    if (thread) {
-      if (cached.mentions.length && await this.current(task)) {
+    if (cached.target === "thread") {
+      if (this.config.autoDeliveryMode === "thread" && task.source.requestedBy === undefined &&
+        cached.mentions.length && await this.current(task)) {
         await this.queue.deliver({ ...delivery, id: `${task.id}:thread`, target: "thread" });
       }
       return;
@@ -110,7 +112,8 @@ export class TimezoneApp {
   async deliver(task: DeliveryTask): Promise<void> {
     const thread = task.target === "thread";
     const parent = task.source.threadTs ?? task.source.ts;
-    if (thread && (task.source.requestedBy !== undefined || !task.mentions.length || !/^\d{10,}\.\d+$/.test(parent))) return;
+    if (thread && (this.config.autoDeliveryMode !== "thread" || task.source.requestedBy !== undefined ||
+      !task.mentions.length || !/^\d{10,}\.\d+$/.test(parent))) return;
     if (!(await this.current(task))) return;
     const cooldown = await this.store.getDeliveryCooldown();
     if (cooldown > this.clock()) throw new RetryDelivery(Math.ceil((cooldown - this.clock()) / 1000));

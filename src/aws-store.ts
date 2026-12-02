@@ -53,9 +53,10 @@ function isResolvedMention(value: unknown): value is ResolvedMention {
 }
 
 function parsedJob(value: Record<string, unknown>): ParsedJob | undefined {
-  const { mentions, recipients, permalink } = value;
+  const { mentions, recipients, permalink, target } = value;
   if (!Array.isArray(mentions) || mentions.length > 8 || !mentions.every(isResolvedMention)
     || !Array.isArray(recipients) || !recipients.every((id: unknown) => typeof id === "string" && /^[UW][A-Z0-9]+$/.test(id))
+    || (target !== undefined && (target !== "thread" || recipients.length > 0))
     || (permalink !== undefined && (typeof permalink !== "string" || !/^https:\/\/[^\s<>|]+$/.test(permalink)))) {
     return undefined;
   }
@@ -69,6 +70,7 @@ function parsedJob(value: Record<string, unknown>): ParsedJob | undefined {
     })),
     recipients: [...recipients],
     ...(permalink === undefined ? {} : { permalink }),
+    ...(target === "thread" ? { target } : {}),
   };
 }
 

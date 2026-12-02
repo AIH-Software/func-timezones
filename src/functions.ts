@@ -44,7 +44,12 @@ function queuedTask(raw: string, kind: "parse" | "delivery"): ParseTask | Delive
     !value.source || typeof value.source.channel !== "string" || typeof value.source.ts !== "string" ||
     typeof value.source.team !== "string" || typeof value.source.user !== "string" || typeof value.source.text !== "string" ||
     value.source.text.length > 8000) return undefined;
-  if (value.kind === "delivery" && (!Array.isArray(value.mentions) || value.mentions.length > 8 || typeof value.recipient !== "string")) return undefined;
+  if (value.kind === "delivery") {
+    if (!Array.isArray(value.mentions) || value.mentions.length > 8) return undefined;
+    if (value.target === "thread") {
+      if (value.recipient !== undefined || value.source.requestedBy !== undefined || !value.mentions.length) return undefined;
+    } else if (value.target !== undefined || typeof value.recipient !== "string") return undefined;
+  }
   return value;
 }
 

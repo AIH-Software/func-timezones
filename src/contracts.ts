@@ -4,13 +4,14 @@ export interface AppConfig {
   botToken: string; signingSecret: string; teamId: string;
   anthropicKey?: string; openaiKey?: string; anthropicModel: string; openaiModel: string;
   timeoutMs: number; renderMode: "slack" | "profile"; includeSender: boolean;
+  autoDeliveryMode: "ephemeral" | "thread";
   maxMessageAgeSeconds: number; allowedChannels: Set<string>;
 }
 
-export interface DeliveryTask {
-  kind: "delivery"; id: string; source: SourceMessage; recipient: string;
+export type DeliveryTask = {
+  kind: "delivery"; id: string; source: SourceMessage;
   mentions: ResolvedMention[]; receivedAt: number; permalink?: string;
-}
+} & ({ target: "thread"; recipient?: never } | { target?: never; recipient: string });
 
 export interface ParseTask {
   kind: "parse"; id: string; source: SourceMessage; receivedAt: number;

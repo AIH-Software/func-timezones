@@ -59,10 +59,17 @@ export interface SlackUser {
   is_app_user?: boolean;
 }
 
-export interface EphemeralNotice {
+interface SlackNotice {
   channel: string;
-  user: string;
   text: string;
   blocks: Array<Record<string, unknown>>;
+}
+
+export interface EphemeralNotice extends SlackNotice {
+  user: string;
   thread_ts?: string;
+}
+
+export interface ThreadNotice extends SlackNotice {
+  thread_ts: string;
 }

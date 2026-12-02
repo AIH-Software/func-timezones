@@ -5,7 +5,7 @@ import { loadConfig } from "../src/config.js";
 import { configuredExtractor } from "../src/providers.js";
 import { consume, http, deliver } from "../src/functions.js";
 import { RetryDelivery } from "../src/app.js";
-import { SlackError } from "../src/slack-api.js";
+import { SlackApi, SlackError } from "../src/slack-api.js";
 
 const context = { text: "tomorrow at noon", postedAtUtc: "2026-11-20T20:00:00Z", senderTimezone: "America/Los_Angeles" };
 const slack = JSON.stringify({ botToken: "test", teamId: "T1", signingSecret: "test" });
@@ -75,6 +75,30 @@ test("malformed queue JSON is discarded with no source text in logs", async () =
   const result = await consume(event(["PRIVATE SECRET invalid JSON"]), "delivery", async () => { throw new Error("must not run"); }, async () => {}, name => { reports.push(name); });
   assert.deepEqual(result.batchItemFailures, []);
   assert.deepEqual(reports, ["invalid_queue_task_discarded"]);
+});
+
+test("the delivery worker accepts explicit thread jobs and refuses a shortcut marked for shared delivery", async () => {
+  const { recipient: _recipient, ...base } = task;
+  const shared = { ...base, id: "shared", target: "thread", mentions: [{ startUnix: 1795284000 }] };
+  const privateShortcut = { ...shared, id: "invalid", source: { ...task.source, requestedBy: "U2" } };
+  const seen: string[] = [];
+  const result = await consume(event([task, shared, privateShortcut].map(job => JSON.stringify(job))), "delivery",
+    async job => { seen.push(job.id); }, async () => {}, () => {});
+  assert.deepEqual(result.batchItemFailures, []);
+  assert.deepEqual(seen, ["task1", "shared"]);
+});
+
+test("shared replies use Slack's persistent post endpoint without broadcasting or unfurling", async () => {
+  const calls: Array<{ url: string; method?: string; body: unknown }> = [];
+  const api = new SlackApi("test", async (url, options) => {
+    calls.push({ url: String(url), method: options?.method, body: JSON.parse(String(options?.body)) });
+    return Response.json({ ok: true, ts: "1795204810.000001" });
+  });
+  const reply = { channel: "C1", thread_ts: "1795204800.000001",
+    text: "<!date^1795284000^{time}|18:00 UTC>", blocks: [] };
+  await api.postThreadReply(reply);
+  assert.deepEqual(calls, [{ url: "https://slack.com/api/chat.postMessage", method: "POST",
+    body: { ...reply, reply_broadcast: false, parse: "none", unfurl_links: false, unfurl_media: false } }]);
 });
 
 test("short rate limits defer by the requested duration and preserve FIFO order", async () => {

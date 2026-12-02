@@ -27,6 +27,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, role: "http" | 
     anthropicModel: options.ANTHROPIC_MODEL, openaiModel: options.OPENAI_MODEL,
     timeoutMs: Number(options.AI_TIMEOUT_MS), maxMessageAgeSeconds: Number(options.MAX_MESSAGE_AGE_SECONDS),
     renderMode: options.TIME_RENDER_MODE, includeSender: options.INCLUDE_SENDER === "true",
+    autoDeliveryMode: options.AUTO_DELIVERY_MODE,
     allowedChannels: new Set(options.SLACK_ALLOWED_CHANNELS.split(",").map(value => value.trim()).filter(Boolean)),
   };
 }

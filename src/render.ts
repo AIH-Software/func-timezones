@@ -5,9 +5,9 @@ export function escapeSlack(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function clockText(unix: number, user: SlackUser, mode: "slack" | "profile"): string {
+function clockText(unix: number, user: SlackUser | undefined, mode: "slack" | "profile"): string {
   if (mode === "profile") {
-    if (!user.tz || !isSupportedTimezone(user.tz)) throw new Error("recipient_timezone_unavailable");
+    if (!user?.tz || !isSupportedTimezone(user.tz)) throw new Error("recipient_timezone_unavailable");
     return escapeSlack(localize(unix, user.tz));
   }
   // Slack localizes this timestamp on the viewer's device, including their 12/24h preference.
@@ -15,7 +15,7 @@ function clockText(unix: number, user: SlackUser, mode: "slack" | "profile"): st
   return `<!date^${unix}^{date_short} at {time}|${escapeSlack(fallback)}>`;
 }
 
-export function renderNotice(mentions: ResolvedMention[], user: SlackUser, mode: "slack" | "profile",
+export function renderNotice(mentions: ResolvedMention[], user: SlackUser | undefined, mode: "slack" | "profile",
   permalink?: string): { text: string; blocks: Array<Record<string, unknown>> } {
   const conversions = mentions.map(mention => {
     const local = clockText(mention.startUnix, user, mode);

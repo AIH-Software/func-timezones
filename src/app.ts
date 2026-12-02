@@ -1,7 +1,7 @@
 import dayjs from "dayjs";
 import { createHash } from "node:crypto";
 import type { AppConfig, DeliveryTask, JobStore, ParseTask, TaskQueue } from "./contracts.js";
-import type { SourceMessage } from "./types.js";
+import type { SlackUser, SourceMessage } from "./types.js";
 import type { TimeExtractor } from "./providers.js";
 import type { SlackGateway } from "./slack-api.js";
 import { SlackError } from "./slack-api.js";
@@ -72,6 +72,7 @@ export class TimezoneApp {
 
   async parse(task: ParseTask): Promise<void> {
     if (!(await this.current(task))) return;
+    const thread = task.source.requestedBy === undefined && this.config.autoDeliveryMode === "thread";
     let cached = await this.store.getParsed(task.id);
     if (!cached) {
       const sender = await this.slack.user(task.source.user);
@@ -86,42 +87,59 @@ export class TimezoneApp {
         mentions = validated.mentions;
         this.log("extraction_finished", { provider: extracted.provider, resolved: mentions.length, withheld: validated.rejected.length });
       }
-      const recipients = task.source.requestedBy ? [task.source.requestedBy] : mentions.length
+      const recipients = task.source.requestedBy ? [task.source.requestedBy] : !thread && mentions.length
         ? (await this.slack.members(task.source.channel)).filter(id => this.config.includeSender || id !== task.source.user) : [];
       const permalink = mentions.length ? await this.slack.permalink(task.source.channel, task.source.ts) : undefined;
       cached = { mentions, recipients, ...(permalink ? { permalink } : {}) };
       await this.store.saveParsed(task.id, cached);
     }
+    const delivery = { kind: "delivery" as const, source: { ...task.source, text: "" },
+      mentions: cached.mentions, receivedAt: task.receivedAt, ...(cached.permalink ? { permalink: cached.permalink } : {}) };
+    if (thread) {
+      if (cached.mentions.length && await this.current(task)) {
+        await this.queue.deliver({ ...delivery, id: `${task.id}:thread`, target: "thread" });
+      }
+      return;
+    }
     for (const recipient of cached.recipients) {
       if (!(await this.current(task))) return;
-      await this.queue.deliver({ kind: "delivery", id: `${task.id}:${recipient}`,
-        source: { ...task.source, text: "" }, recipient, mentions: cached.mentions,
-        receivedAt: task.receivedAt, ...(cached.permalink ? { permalink: cached.permalink } : {}) });
+      await this.queue.deliver({ ...delivery, id: `${task.id}:${recipient}`, recipient });
     }
   }
 
-  async deliver(task: DeliveryTask & { permalink?: string }): Promise<void> {
+  async deliver(task: DeliveryTask): Promise<void> {
+    const thread = task.target === "thread";
+    const parent = task.source.threadTs ?? task.source.ts;
+    if (thread && (task.source.requestedBy !== undefined || !task.mentions.length || !/^\d{10,}\.\d+$/.test(parent))) return;
     if (!(await this.current(task))) return;
     const cooldown = await this.store.getDeliveryCooldown();
     if (cooldown > this.clock()) throw new RetryDelivery(Math.ceil((cooldown - this.clock()) / 1000));
     // One FIFO message group + an awaited gate also pace cold/replacement workers.
     await this.sleep(1000);
     if (!(await this.current(task))) return;
-    const user = await this.slack.user(task.recipient);
-    if (user.is_bot || user.is_app_user || user.deleted || user.id === "USLACKBOT") return;
-    if (this.config.renderMode === "profile" && (!user.tz || !isSupportedTimezone(user.tz))) {
-      this.log("recipient_timezone_unavailable"); return;
+    let user: SlackUser | undefined;
+    if (!thread) {
+      user = await this.slack.user(task.recipient);
+      if (user.is_bot || user.is_app_user || user.deleted || user.id === "USLACKBOT") return;
+      if (this.config.renderMode === "profile" && (!user.tz || !isSupportedTimezone(user.tz))) {
+        this.log("recipient_timezone_unavailable"); return;
+      }
     }
     const text = "I couldn’t resolve a precise, unambiguous time in this message. Check the stated time and the sender’s timezone.";
-    const content = task.mentions.length ? renderNotice(task.mentions, user, this.config.renderMode, task.permalink)
+    const content = task.mentions.length ? renderNotice(task.mentions, user, thread ? "slack" : this.config.renderMode, task.permalink)
       : { text, blocks: [{ type: "section", text: { type: "plain_text", text } }] };
     if (!(await this.current(task)) || !(await this.store.claimDelivery(task.id))) return;
     try {
       if (!(await this.current(task))) return;
     } catch (error) { await this.store.releaseDelivery(task.id); throw error; }
     try {
-      await this.slack.postEphemeral({ ...content, channel: task.source.channel, user: task.recipient,
-        ...(task.source.threadTs ? { thread_ts: task.source.threadTs } : {}) });
+      if (thread) {
+        await this.slack.postThreadReply({ ...content, channel: task.source.channel, thread_ts: parent });
+        this.log("thread_conversion_posted", { times: task.mentions.length });
+      } else {
+        await this.slack.postEphemeral({ ...content, channel: task.source.channel, user: task.recipient,
+          ...(task.source.threadTs ? { thread_ts: task.source.threadTs } : {}) });
+      }
     } catch (error) {
       if (error instanceof SlackError && error.code === "ratelimited") {
         await this.store.setDeliveryCooldown(this.clock() + (error.retryAfterSeconds ?? 60) * 1000);

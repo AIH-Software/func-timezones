@@ -1,4 +1,4 @@
-import type { EphemeralNotice, SlackUser } from "./types.js";
+import type { EphemeralNotice, SlackUser, ThreadNotice } from "./types.js";
 
 export class SlackError extends Error {
   constructor(public readonly code: string, public readonly retryAfterSeconds?: number) { super(`Slack: ${code}`); this.name = "SlackError"; }
@@ -11,6 +11,7 @@ export interface SlackGateway {
   members(channel: string): Promise<string[]>;
   permalink(channel: string, ts: string): Promise<string | undefined>;
   postEphemeral(notice: EphemeralNotice): Promise<void>;
+  postThreadReply(notice: ThreadNotice): Promise<void>;
 }
 
 export class SlackApi implements SlackGateway {
@@ -18,7 +19,7 @@ export class SlackApi implements SlackGateway {
   constructor(private readonly token: string, private readonly fetcher: typeof fetch = fetch) {}
 
   private async call(method: string, payload: object): Promise<ApiResult> {
-    const post = method === "chat.postEphemeral";
+    const post = method === "chat.postEphemeral" || method === "chat.postMessage";
     const url = new URL(`https://slack.com/api/${method}`);
     if (!post) for (const [key, value] of Object.entries(payload)) url.searchParams.set(key, String(value));
     let response: Response;
@@ -70,4 +71,9 @@ export class SlackApi implements SlackGateway {
   }
 
   async postEphemeral(notice: EphemeralNotice): Promise<void> { await this.call("chat.postEphemeral", notice); }
+
+  async postThreadReply(notice: ThreadNotice): Promise<void> {
+    await this.call("chat.postMessage", { ...notice, reply_broadcast: false, parse: "none",
+      unfurl_links: false, unfurl_media: false });
+  }
 }
